@@ -62,6 +62,7 @@ The first start downloads the window toolkit (Qt, about 80 MB) into a folder of 
    - **Two models**: `qwen3:8b` reads the incidents and `qwen3.5:4b` writes the SOC reports. Needs 24 GB of memory or more.
    - **One small model**: `qwen3.5:4b` does both. From 12 GB.
    - **Without AI**: rules and threat intelligence rate the incidents. You can add the AI later on the same page.
+   - Later, once the SOAR runs, you can switch to a model trained for cybersecurity: see [below](#suggested-a-model-trained-for-cybersecurity).
 3. **Docker Desktop** (Windows and macOS, only when it is missing): read the terms and switch on **I accept the terms of Docker Desktop**. It is free for personal use, education and small companies.
 4. Press **Deploy everything**.
 
@@ -77,6 +78,16 @@ The page shows eleven steps: Docker and Node.js, starting Docker, passwords and 
 When it is done, the page says **The SOAR is ready** and lists what comes next:
 
 ![The end of the first deploy](images/deploy-done.png)
+
+### Suggested: a model trained for cybersecurity
+
+Cisco's [Foundation-Sec-8B](https://huggingface.co/fdtn-ai/Foundation-Sec-8B) is made for security work. It is Llama 3.1 8B, trained further on cybersecurity text such as threat-intelligence reports, vulnerability databases, incident-response documentation and security standards; the models above are general-purpose. In the authors' tests it worked well for triage and for the SOC reports. To use it:
+
+1. In a terminal: `ollama pull FenkoHQ/Foundation-Sec-8B`. This is a community copy of Cisco's model for Ollama, at full precision: a 16 GB download, and it needs about as much free memory.
+2. On the page **AI**, under **The model**, press **Test and list models**.
+3. Choose `FenkoHQ/Foundation-Sec-8B:latest` as **Triage model**, **Report reader** and **Report writer**, and press **Save**.
+
+Cisco also publishes an instruction-tuned version (Foundation-Sec-8B-Instruct) and smaller builds on Hugging Face; they were not tried with this project.
 
 ## 5. Connect Wazuh
 
