@@ -1,0 +1,2 @@
+# The window toolkit (Qt for Python, LGPL). The app installs it by itself on the first start, into a folder of its own.
+PySide6-Essentials>=6.5

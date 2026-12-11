@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 610" width="1120" height="610" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#24292f">
+  <title>Architecture of the AI-assisted Wazuh SOAR</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#24292f"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1120" height="610" rx="10" fill="#ffffff"/>
+
+  <!-- the Docker stack -->
+  <rect x="250" y="26" width="560" height="566" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="266" y="48" font-size="12" font-weight="600" fill="#57606a" letter-spacing="0.6">DOCKER STACK ON ONE COMPUTER</text>
+
+  <!-- left: sources and the app -->
+  <rect x="20" y="62" width="200" height="118" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4"/>
+  <text x="34" y="86" font-size="14.5" font-weight="700">Wazuh manager</text>
+  <text x="34" y="108">alerts of level 3 and above</text>
+  <text x="34" y="126">custom-soar script keeps</text>
+  <text x="34" y="144">every alert on disk until</text>
+  <text x="34" y="162">the SOAR has confirmed it</text>
+
+  <rect x="20" y="418" width="200" height="174" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4"/>
+  <text x="34" y="442" font-size="14.5" font-weight="700">SOAR Control Panel</text>
+  <text x="34" y="462" fill="#57606a">desktop app (Qt), no code</text>
+  <text x="34" y="486">Deploy everything, Health,</text>
+  <text x="34" y="504">Wazuh, Slack, Jira, threat</text>
+  <text x="34" y="522">intel, AI, tickets, reports</text>
+  <text x="34" y="546" fill="#57606a">uses the n8n API, Docker</text>
+  <text x="34" y="564" fill="#57606a">and the database</text>
+
+  <!-- the workflows -->
+  <rect x="280" y="62" width="230" height="100" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.6"/>
+  <text x="294" y="86" font-size="14.5" font-weight="700" fill="#0a3069">Alert Buffer workflow</text>
+  <text x="294" y="107">webhook with a shared secret</text>
+  <text x="294" y="125">stores each alert before 200 OK</text>
+  <text x="294" y="143">hands on 200 per batch</text>
+
+  <rect x="550" y="62" width="230" height="100" rx="8" fill="#fbf7ff" stroke="#8250df" stroke-width="1.6"/>
+  <text x="564" y="86" font-size="14.5" font-weight="700" fill="#512a97">AI triage workflow</text>
+  <text x="564" y="107">LLM gateway, JSON schema</text>
+  <text x="564" y="125">prompt-injection guard and</text>
+  <text x="564" y="143">compromised-account guard</text>
+
+  <rect x="280" y="192" width="500" height="138" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.6"/>
+  <text x="294" y="216" font-size="14.5" font-weight="700" fill="#0a3069">Wazuh SOAR Pipeline (main workflow)</text>
+  <text x="294" y="240">Ingest: normalize, deduplicate and correlate alerts into incidents</text>
+  <text x="294" y="260">Job bus in PostgreSQL: jobs per stage, coalesced, leased and retried</text>
+  <text x="294" y="280">Threat intel and risk score, then decide: INFO, REVIEW or BLOCK</text>
+  <text x="294" y="300">Slack thread, Jira ticket, block only after a person approves</text>
+  <text x="294" y="319" fill="#57606a">settings live in the nodes; a section that is not set up only records</text>
+
+  <rect x="280" y="362" width="230" height="118" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="1.6"/>
+  <text x="294" y="386" font-size="14.5" font-weight="700" fill="#0a3069">SOC Report Engine</text>
+  <text x="294" y="407">daily, shift handover, on demand</text>
+  <text x="294" y="425">SQL counts every figure</text>
+  <text x="294" y="443">AI reads chunks, writes text</text>
+  <text x="294" y="461">fixed rules check each sentence</text>
+
+  <rect x="550" y="362" width="230" height="118" rx="8" fill="#f0fff4" stroke="#1a7f37" stroke-width="1.6"/>
+  <text x="564" y="386" font-size="14.5" font-weight="700" fill="#0f5323">PostgreSQL (soar2)</text>
+  <text x="564" y="407">alert buffer, alerts, incidents</text>
+  <text x="564" y="425">jobs, AI verdicts, evidence</text>
+  <text x="564" y="443">threat-intel cache, feedback</text>
+  <text x="564" y="461">reports, settings</text>
+
+  <rect x="280" y="506" width="500" height="70" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="294" y="530" font-size="14" font-weight="700">n8n in queue mode: main process + workers, Redis queue</text>
+  <text x="294" y="551">the main process only enqueues; workers run the four workflows</text>
+  <text x="294" y="568" fill="#57606a">memory and number of workers sized for the computer</text>
+
+  <!-- right: services and people -->
+  <rect x="840" y="56" width="260" height="96" rx="8" fill="#fbf7ff" stroke="#8250df" stroke-width="1.4"/>
+  <text x="854" y="80" font-size="14.5" font-weight="700" fill="#512a97">Ollama on the host</text>
+  <text x="854" y="100">qwen3:8b reads every incident</text>
+  <text x="854" y="118">qwen3.5:4b writes the reports</text>
+  <text x="854" y="136" fill="#57606a">local only, no cloud model</text>
+
+  <rect x="840" y="166" width="260" height="96" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4"/>
+  <text x="854" y="190" font-size="14.5" font-weight="700">Threat intelligence</text>
+  <text x="854" y="210">AbuseIPDB, AlienVault OTX,</text>
+  <text x="854" y="228">MaxMind GeoLite, abuse.ch,</text>
+  <text x="854" y="246">CISA KEV, FIRST EPSS</text>
+
+  <rect x="840" y="276" width="260" height="64" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4"/>
+  <text x="854" y="300" font-size="14.5" font-weight="700">Wazuh API</text>
+  <text x="854" y="320">active-response block of an address</text>
+
+  <rect x="840" y="354" width="260" height="96" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4"/>
+  <text x="854" y="378" font-size="14.5" font-weight="700">Slack and Jira</text>
+  <text x="854" y="398">one Slack thread per incident</text>
+  <text x="854" y="416">tickets for REVIEW and BLOCK</text>
+  <text x="854" y="434">verdict links carry a code</text>
+
+  <rect x="840" y="488" width="260" height="100" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.4"/>
+  <text x="854" y="512" font-size="14.5" font-weight="700">Analysts and managers</text>
+  <text x="854" y="532">read and follow incidents</text>
+  <text x="854" y="550">approve blocks, give verdicts</text>
+  <text x="854" y="568">ask for SOC reports in Slack</text>
+
+  <!-- the way an alert takes -->
+  <g stroke="#24292f" stroke-width="1.6" fill="none">
+    <path d="M220 112 H277" marker-end="url(#a)"/>
+    <path d="M395 162 V189" marker-end="url(#a)"/>
+    <path d="M665 165 V189" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M780 104 H837" marker-end="url(#a)"/>
+    <path d="M780 214 H837" marker-end="url(#a)"/>
+    <path d="M780 308 H837" marker-end="url(#a)"/>
+    <path d="M780 322 H816 V398 H837" marker-end="url(#a)"/>
+    <path d="M970 453 V485" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M665 333 V359" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M513 421 H547" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M220 505 H247" stroke-dasharray="5 3" marker-end="url(#a)"/>
+  </g>
+  <g font-size="11.5" fill="#57606a">
+    <text x="403" y="181">batches</text>
+    <text x="673" y="181">triage jobs, verdicts</text>
+  </g>
+</svg>

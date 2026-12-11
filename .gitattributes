@@ -1,0 +1,14 @@
+# Line endings are part of the program here: the scripts below run in Linux containers and on the Wazuh manager, and fail with
+# Windows line endings. git would otherwise convert them when somebody clones the project on Windows.
+* text=auto
+*.sh text eol=lf
+*.sql text eol=lf
+*.js text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+.env.example text eol=lf
+custom-soar text eol=lf
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+*.ttf binary

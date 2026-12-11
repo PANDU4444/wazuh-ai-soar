@@ -1,0 +1,252 @@
+#!/var/ossec/framework/python/bin/python3
+# Wazuh integratord -> SOAR v2 (workflow "Wazuh SOAR Pipeline · Alert Buffer"). Install on the Wazuh MANAGER, see README.md here.
+# integratord calls it for every alert, one after another:  custom-soar <alert_file> <api_key> <hook_url> [debug]
+#   api_key  = the secret in the n8n credential "SOAR webhook auth" (sent as header X-Wazuh-Secret)
+#   hook_url = the Production URL of the node "Alerts from Wazuh"
+#
+# Every alert is first written to a file on the manager (logs/soar-spool). A sender in the background delivers what is there in batches
+# and deletes only what the SOAR has confirmed. While the SOAR cannot be reached, the alerts wait here; the sender keeps trying.
+#   logs/soar-spool/waiting.jsonl   new alerts, one per line
+#   logs/soar-spool/batch-*.jsonl   on their way; every part has a name, so that the SOAR stores it once even when it is sent twice
+#   logs/soar-spool/refused.jsonl   alerts the SOAR cannot read at all (should never happen); kept for you to look at
+# Standard library only. Never raises: problems are written to logs/integrations.log, and Wazuh carries on.
+import fcntl
+import json
+import os
+import sys
+import time
+
+HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))          # /var/ossec
+LOGS = os.path.join(HOME, 'logs')
+SPOOL = os.path.join(LOGS, 'soar-spool')
+WAITING = os.path.join(SPOOL, 'waiting.jsonl')
+TARGET = os.path.join(SPOOL, 'target.json')
+BATCH_ALERTS, BATCH_BYTES = 500, 900000                                      # one request: at most this many alerts, and this large
+SENDER = '--send-what-waits'
+KEEP_FREE = 200 * 1024 * 1024                                                # the disk of the manager must not fill up
+
+
+def log(msg):
+    try:
+        with open(os.path.join(LOGS, 'integrations.log'), 'a') as f:
+            f.write(time.strftime('%Y/%m/%d %H:%M:%S') + ' custom-soar: ' + msg + '\n')
+    except OSError:
+        pass
+
+
+def path(name):
+    return os.path.join(SPOOL, name)
+
+
+def lock(name, wait=True):
+    """an open file that is locked for this process; closing it (or the end of the process) frees the lock. None = somebody else has it"""
+    f = open(path(name), 'a')
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+# ─── storing ───
+def store(alert, url, key):
+    os.makedirs(SPOOL, 0o750, exist_ok=True)
+    disk = os.statvfs(SPOOL)
+    if disk.f_bavail * disk.f_frsize < KEEP_FREE:
+        raise OSError('the disk is nearly full')
+    now = json.dumps({'url': url, 'key': key})
+    if read(TARGET) != now:                                                  # a sender that is already trying uses the new address or secret too
+        fd = os.open(TARGET + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(now)
+        os.replace(TARGET + '.new', TARGET)
+    line = json.dumps(alert, separators=(',', ':')) + '\n'
+    with lock('add.lock'):
+        with open(WAITING, 'a') as f:
+            f.write(line)
+
+
+def read(name):
+    try:
+        with open(name, encoding='utf-8', errors='replace') as f:
+            return f.read()
+    except OSError:
+        return ''
+
+
+# ─── sending ───
+def post(url, key, body, batch, timeout):
+    """(HTTP status, or 0 when there was no answer; what went wrong)"""
+    import urllib.error
+    import urllib.request
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a):                                      # alerts and secret go to <hook_url> and nowhere else
+            return None
+
+    headers = {'Content-Type': 'application/json', 'X-Wazuh-Secret': key}
+    if batch:
+        headers['X-Soar-Batch'] = batch
+    try:
+        with urllib.request.build_opener(Stay).open(urllib.request.Request(url, data=body.encode('ascii'), method='POST', headers=headers), timeout=timeout) as r:
+            return r.status, ''
+    except urllib.error.HTTPError as e:
+        hint = {401: ' (wrong secret?)', 403: ' (wrong secret in <api_key>?)', 404: ' (is the workflow published, and <hook_url> right?)'}
+        return e.code, 'HTTP %s%s' % (e.code, hint.get(e.code, ' (this address sends to another one: put the right one into <hook_url>)' if 300 <= e.code < 400 else ''))
+    except Exception as e:                                                   # n8n restarts, the network is down, ...
+        return 0, str(e) or type(e).__name__
+
+
+def deliver(lines, batch, first=1):
+    """sends these lines until the SOAR has them. Only what it can never take, alone as well, is put aside"""
+    body = '[' + ','.join(lines) + ']'
+    wait, told, said, since, cut = 2, '', 0, time.time(), 0
+    while True:
+        try:
+            to = json.loads(read(TARGET) or '{}')
+        except ValueError:
+            to = {}
+        status, why = post(to.get('url', ''), to.get('key', ''), body, '%s:%d-%d' % (batch, first, first + len(lines) - 1), 60)
+        if 200 <= status < 300:
+            if told:
+                log('the SOAR takes alerts again, after %d s' % (time.time() - since))
+            return
+        if not status and len(body) > BATCH_BYTES and post(to.get('url', ''), to.get('key', ''), '[]', '', 20)[0] == 200:
+            cut += 1                                                         # n8n hangs up on a request that is too large for it, instead of answering 413
+            if cut == 3:
+                status, why = 413, 'too large for the SOAR (%d MB)' % (len(body) / 1e6)
+        if status in (400, 413, 422):                                        # this request can never work: look for the alert that breaks it
+            if len(lines) > 1:
+                half = len(lines) // 2
+                deliver(lines[:half], batch, first)
+                deliver(lines[half:], batch, first + half)
+            else:
+                log('%s: the SOAR cannot take one alert, it is kept in %s' % (why, path('refused.jsonl')))
+                with open(path('refused.jsonl'), 'a') as f:
+                    f.write(lines[0] + '\n')
+            return
+        if why != told or time.time() - said > 3600:                         # say it once, and then every hour
+            log('%s: the alerts wait in %s and are sent as soon as the SOAR takes them' % (why, SPOOL))
+            told, said = why, time.time()
+        time.sleep(wait)
+        wait = min(wait * 2, 30)
+
+
+def send_file(name):
+    lines, size, first, n = [], 0, 1, 0
+    with open(path(name), encoding='ascii', errors='replace') as f:
+        for line in f:
+            line = line.strip()
+            try:
+                json.loads(line)
+            except ValueError:                                               # cut off when the machine went down
+                if line:
+                    log('an incomplete alert in %s was skipped: %s' % (name, line[:200]))
+                continue
+            if lines and (len(lines) >= BATCH_ALERTS or size + len(line) > BATCH_BYTES):
+                deliver(lines, name, first)
+                first, lines, size = first + len(lines), [], 0
+            lines.append(line)
+            size += len(line) + 1
+            n += 1
+    if lines:
+        deliver(lines, name, first)
+    os.unlink(path(name))
+
+
+def waiting():
+    return sorted(f for f in os.listdir(SPOOL) if f.startswith('batch-')) or os.path.exists(WAITING)
+
+
+def send_all():
+    while True:
+        batches = sorted(f for f in os.listdir(SPOOL) if f.startswith('batch-'))
+        if batches:
+            send_file(batches[0])
+            continue
+        with lock('add.lock'):
+            if not os.path.exists(WAITING):
+                return
+            os.rename(WAITING, path('batch-%s-%s.jsonl' % (time.strftime('%Y%m%d-%H%M%S'), os.urandom(6).hex())))
+
+
+def start_sender():
+    """one at a time, in the background: integratord must not wait for it"""
+    mine = lock('send.lock', wait=False)
+    if not mine:
+        return                                                               # one is at work and will see the new alert
+    if os.fork():
+        return                                                               # the lock lives on in the child
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        os.closerange(3, mine.fileno())
+        os.closerange(mine.fileno() + 1, 1024)
+        try:                                                                 # a fresh start: everybody on the manager can read command lines, and this one has the secret
+            os.set_inheritable(mine.fileno(), True)
+            os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), SENDER, str(mine.fileno())])
+        except (OSError, ValueError):
+            sender(mine)                                                     # then as it is
+    except Exception as e:
+        log('the sender could not start (%s: %s), the next alert tries again' % (type(e).__name__, e))
+    os._exit(0)
+
+
+def sender(mine):
+    """mine = the locked send.lock"""
+    try:
+        while mine:
+            send_all()
+            mine.close()
+            mine = waiting() and lock('send.lock', wait=False)               # did one come in between the last look and giving back the lock?
+    except Exception as e:
+        log('the sender stopped (%s: %s), the next alert starts it again' % (type(e).__name__, e))
+    return 0
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == SENDER:
+        return sender(os.fdopen(int(argv[2]), 'a'))
+    if len(argv) < 4:
+        log('usage: custom-soar <alert_file> <api_key> <hook_url>')
+        return 1
+    alert_file, key, url = argv[1], argv[2], argv[3]
+    text = read(alert_file)
+    if not text.strip():
+        log('cannot read the alert file ' + alert_file)
+        return 1
+    try:
+        alert = json.loads(text)
+    except ValueError:
+        alert = text[:200000]                                                # not JSON: the SOAR keeps it as it is and shows it as unreadable
+    if os.geteuid() == 0:                                                    # tried by hand as root: work as Wazuh's own user, or its files would belong to root
+        owner = os.stat(LOGS)
+        os.setgid(owner.st_gid)
+        os.setuid(owner.st_uid)
+    try:
+        store(alert, url, key)
+    except OSError as e:
+        log('cannot keep the alert in %s (%s): sending it directly' % (SPOOL, e))
+        return send_now(alert, url, key)
+    try:
+        start_sender()
+    except OSError as e:
+        log('cannot start the sender (%s): the alert is kept, the next one tries again' % e)
+    return 0
+
+
+def send_now(alert, url, key):
+    for attempt in (1, 2, 3):
+        status, why = post(url, key, json.dumps(alert), '', 10)
+        if 200 <= status < 300:
+            return 0
+        log('%s (attempt %d)' % (why, attempt))
+        if attempt < 3:
+            time.sleep(attempt)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -1,0 +1,182 @@
+# SOAR v2 stack: n8n + PostgreSQL with pgvector. Ollama runs natively on Windows (http://host.docker.internal:11434).
+#
+#   cd v2/stack
+#   node make-env.js        # once: .env with random secrets (never printed)
+#   node tune.js            # sizes the capacity block in .env for THIS machine; rerun after hardware changes
+#   docker compose up -d    # recreates only containers whose settings changed; volumes are always kept
+#   node tune.js --audit    # running limits/usage vs .env, OOM kills, restarts
+#
+# Every value below comes from .env (documented in .env.example); a missing one stops compose with a message
+# instead of falling back to a number baked in here. Capacity method and invariants: README.md "Capacity tuning".
+# PostgreSQL holds n8n's own database ("n8n") and the SOAR database ("soar"); counters, leases and the SOAR job queue
+# live in Postgres.
+#
+# Size: tune.js (or the SOAR Control Panel, page "Capacity") picks one of two shapes from the memory you give the stack:
+#   single  - one n8n container runs everything (small installs)
+#   workers - n8n main (webhooks, schedules, editor) + N8N_WORKERS workers that run the executions, coordinated through
+#             Redis (n8n queue mode). The "queue" profile (COMPOSE_PROFILES=queue in .env) starts redis and n8n-worker.
+# Switching shape or size never touches the volumes: workflows, credentials, incidents and queued jobs stay.
+#
+# security_opt / cap_drop: a program in a container can never get more rights than the container starts with, and n8n, where the workflows run, has none of root's special
+# rights at all. PostgreSQL and Redis need some while they start (they begin as root and then change to their own user).
+
+name: soar
+
+# settings every n8n process shares (main and workers)
+x-n8n-env: &n8n-env
+  DB_TYPE: postgresdb
+  DB_POSTGRESDB_HOST: postgres
+  DB_POSTGRESDB_PORT: "5432"
+  DB_POSTGRESDB_DATABASE: n8n
+  DB_POSTGRESDB_USER: n8n
+  DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:?run make-env.js first}
+  N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?run make-env.js first}
+  GENERIC_TIMEZONE: ${TZ:?set TZ in .env}
+  TZ: ${TZ:?set TZ in .env}
+  EXECUTIONS_MODE: ${N8N_EXECUTIONS_MODE:?run node tune.js}          # regular = one container, queue = workers
+  QUEUE_BULL_REDIS_HOST: redis
+  QUEUE_BULL_REDIS_PORT: "6379"
+  QUEUE_BULL_REDIS_PASSWORD: ${REDIS_PASSWORD:?run node tune.js}
+  QUEUE_HEALTH_CHECK_ACTIVE: "true"
+  N8N_DEFAULT_BINARY_DATA_MODE: ${N8N_BINARY_DATA_MODE:?run node tune.js}   # database in workers mode (shared)
+  N8N_PAYLOAD_SIZE_MAX: ${N8N_PAYLOAD_SIZE_MAX_MB:?set N8N_PAYLOAD_SIZE_MAX_MB}
+  # files sent to a form or webhook. The two forms have no sign-in, and n8n would take 200 MB from anybody and, with workers, never delete it
+  N8N_FORMDATA_FILE_SIZE_MAX: ${N8N_UPLOAD_SIZE_MAX_MB:-0}
+  EXECUTIONS_DATA_PRUNE: "true"
+  EXECUTIONS_DATA_MAX_AGE: ${N8N_EXECUTIONS_MAX_AGE_HOURS:?set N8N_EXECUTIONS_MAX_AGE_HOURS}
+  EXECUTIONS_DATA_PRUNE_MAX_COUNT: ${N8N_EXECUTIONS_MAX_COUNT:?set N8N_EXECUTIONS_MAX_COUNT}
+  # expressions stay isolated, but a sandbox is only started for one that needs it, and compiled ones are kept: an alert costs n8n main a third of the CPU
+  N8N_EXPRESSION_ENGINE_LAZY_ACQUIRE: "true"
+  N8N_EXPRESSION_ENGINE_COMPILE_CACHE: "true"
+  N8N_DIAGNOSTICS_ENABLED: "false"
+  N8N_PERSONALIZATION_ENABLED: "false"
+
+services:
+  postgres:
+    image: ${PG_IMAGE:?set PG_IMAGE in .env (see .env.example)}
+    container_name: soar-postgres
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: ${PG_MEM_LIMIT:?run node tune.js}
+    cpus: ${PG_CPUS:?run node tune.js}
+    shm_size: ${PG_SHM_SIZE:?run node tune.js}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:?run node tune.js}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:?run node tune.js}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:?run node tune.js}
+      - -c
+      - work_mem=${PG_WORK_MEM:?run node tune.js}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:?run node tune.js}
+      - -c
+      - max_wal_size=${PG_MAX_WAL_SIZE:?run node tune.js}
+      - -c
+      - random_page_cost=${PG_RANDOM_PAGE_COST:?run node tune.js}
+      - -c
+      - effective_io_concurrency=${PG_EFFECTIVE_IO_CONCURRENCY:?run node tune.js}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?run make-env.js first}
+      N8N_DB_PASSWORD: ${N8N_DB_PASSWORD:?run make-env.js first}
+      SOAR_DB_PASSWORD: ${SOAR_DB_PASSWORD:?run make-env.js first}
+      TZ: ${TZ:?set TZ in .env}
+    volumes:
+      - soar_pg:/var/lib/postgresql            # PostgreSQL 18 images keep PGDATA under this path
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${PG_BIND:?set PG_BIND}:${PG_PORT:?set PG_PORT}:5432"   # local tools only by default (127.0.0.1)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  n8n:
+    image: ${N8N_IMAGE:?set N8N_IMAGE in .env (see .env.example)}
+    container_name: soar-n8n
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    restart: unless-stopped
+    mem_limit: ${N8N_MEM_LIMIT:?run node tune.js}
+    cpus: ${N8N_CPUS:?run node tune.js}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+        required: false     # only in workers mode (profile "queue")
+    ports:
+      - "${N8N_BIND:?set N8N_BIND}:${N8N_PORT:?set N8N_PORT}:5678"   # 127.0.0.1 = this computer only; 0.0.0.0 = the Wazuh machine too (.env.example)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"    # Ollama on the Windows host
+    environment:
+      <<: *n8n-env
+      N8N_HOST: ${N8N_HOST:?set N8N_HOST}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: ${WEBHOOK_URL:?set WEBHOOK_URL}
+      # memory: main heap + task-runner heap must stay <= 70% of mem_limit (tune.js enforces it)
+      NODE_OPTIONS: --max-old-space-size=${N8N_NODE_HEAP_MB:?run node tune.js}
+      N8N_RUNNERS_MAX_OLD_SPACE_SIZE: ${N8N_RUNNERS_HEAP_MB:?run node tune.js}
+      N8N_CONCURRENCY_PRODUCTION_LIMIT: ${N8N_CONCURRENCY:?run node tune.js}
+      DB_POSTGRESDB_POOL_SIZE: ${N8N_DB_POOL_SIZE:?run node tune.js}
+    volumes:
+      - soar_n8n:/home/node/.n8n
+
+  # workers mode only (COMPOSE_PROFILES=queue): the queue between n8n main and the workers
+  redis:
+    image: ${REDIS_IMAGE:?set REDIS_IMAGE in .env (see .env.example)}
+    container_name: soar-redis
+    security_opt: ["no-new-privileges:true"]
+    profiles: ["queue"]
+    restart: unless-stopped
+    mem_limit: ${REDIS_MEM_LIMIT:?run node tune.js}
+    # maxmemory stays below mem_limit (fork + fragmentation); noeviction: a full queue refuses, it never drops jobs
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "${REDIS_MAXMEMORY:?run node tune.js}",
+              "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?run node tune.js}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?run node tune.js}
+    volumes:
+      - soar_redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # workers mode only: N8N_WORKERS copies, each running N8N_WORKER_CONCURRENCY executions at a time
+  n8n-worker:
+    image: ${N8N_IMAGE:?set N8N_IMAGE in .env (see .env.example)}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    profiles: ["queue"]
+    restart: unless-stopped
+    command: ["worker", "--concurrency=${N8N_WORKER_CONCURRENCY:?run node tune.js}"]
+    deploy:
+      replicas: ${N8N_WORKERS:?run node tune.js}
+    mem_limit: ${N8N_WORKER_MEM_LIMIT:?run node tune.js}
+    cpus: ${N8N_WORKER_CPUS:?run node tune.js}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      n8n:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"    # Ollama on the Windows host
+    environment:
+      <<: *n8n-env
+      NODE_OPTIONS: --max-old-space-size=${N8N_WORKER_NODE_HEAP_MB:?run node tune.js}
+      N8N_RUNNERS_MAX_OLD_SPACE_SIZE: ${N8N_WORKER_RUNNERS_HEAP_MB:?run node tune.js}
+      DB_POSTGRESDB_POOL_SIZE: ${N8N_WORKER_DB_POOL_SIZE:?run node tune.js}
+
+volumes:
+  soar_pg:
+  soar_n8n:
+  soar_redis:

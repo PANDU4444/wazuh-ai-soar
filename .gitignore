@@ -1,0 +1,20 @@
+# ── secrets: they stay on this computer ──
+.env
+.env.*
+!.env.example
+.n8n-api-key*
+
+# ── copies of your own workflows and results (they name your accounts and channels) ──
+/backup/
+/workflows/export/
+/tests/results/
+*.dump
+
+# ── made by the tools ──
+__pycache__/
+*.pyc
+*.log
+node_modules/
+panel-state.json
+.DS_Store
+Thumbs.db
