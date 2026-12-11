@@ -4,7 +4,7 @@ Alerts from Wazuh become incidents: looked up in threat intelligence, read by a 
 
 ![The Health page of the Control Panel](control-panel/docs/health.png)
 
-**New here?** The [setup guide](docs/SETUP_GUIDE.md) goes from an empty computer to alerts in Slack and Jira, every step with a screenshot.
+**New here?** The [setup guide](docs/SETUP_GUIDE.md) goes from an empty computer to alerts in Slack and Jira, every step with a screenshot. The [final report](docs/FINAL_REPORT.pdf) explains how it works and how it was evaluated.
 
 ![How the parts fit together](docs/images/architecture.svg)
 
@@ -63,7 +63,7 @@ A day can have thousands of alerts, and a local model reads only a few pages at 
 | [`workflows/`](workflows/README.md) | the four n8n workflows (alert buffer, pipeline, AI triage, SOC reports), built from code by `deploy.js` |
 | `sql/` | the pipeline database |
 | `tests/` | tests of all of it |
-| [`docs/`](docs/SETUP_GUIDE.md) | the setup guide, step by step with screenshots |
+| [`docs/`](docs/SETUP_GUIDE.md) | the setup guide, step by step with screenshots, and the [final report](docs/FINAL_REPORT.pdf) |
 
 Nothing in it depends on a folder, a user or a computer. The app finds the project next to itself, Docker, Node.js and Ollama where they are installed, and the workflows in n8n by what they are. The page **This computer** shows what it found and lets you pick something else.
 
