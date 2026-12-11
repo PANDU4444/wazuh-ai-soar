@@ -103,4 +103,5 @@ If the folder was uploaded before that file existed, check that `stack/.env` and
 
 ## Authors
 
-Harshini Reddy Bandi and Pandu Ranga Bobba
+- Harshini Reddy Bandi ([harshinireddy1003-spec](https://github.com/harshinireddy1003-spec))
+- Pandu Ranga Bobba ([PANDU4444](https://github.com/PANDU4444))
